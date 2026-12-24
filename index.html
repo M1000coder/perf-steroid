@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Perf Steroid — Budgets, bundle impact, image weight and honest CWV estimates</title>
+<meta name="description" content="Set a performance budget, see what each bundle module costs, estimate image weight, and sanity-check Core Web Vitals with a clearly-labelled heuristic.">
+<style>
+:root{--accent:#b45309;--accent2:#dc2626;--ink:#17202b;--muted:#5b6b7d;--bg:#f4f6fb;--card:#fff;--line:#dbe3ee;--ok:#137a4a;--bad:#b42318;--warn:#9a6700;--radius:16px}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+a{color:var(--accent)}.skip{position:absolute;left:-9999px}.skip:focus{left:12px;top:12px;background:#fff;padding:8px 12px;z-index:9;border-radius:8px}
+header{background:linear-gradient(120deg,var(--accent),var(--accent2));color:#fff;padding:28px 20px 34px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}header .wrap{padding:0}
+.eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:12px;font-weight:800;opacity:.92}
+h1{margin:6px 0 6px;font-size:clamp(30px,5vw,48px);line-height:1.05}header p{margin:0;max-width:760px;font-size:17px;opacity:.96}
+main{padding:20px 0 44px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:0 8px 24px rgba(20,35,60,.06);min-width:0}
+.card h2{margin:0 0 6px;font-size:20px}.card h3{margin:16px 0 6px;font-size:16px}.muted{color:var(--muted)}.small{font-size:13px}
+label{display:block;font-weight:650;margin:12px 0 4px}input,select,textarea{width:100%;padding:10px 11px;border:1px solid #b9c6d8;border-radius:10px;background:#fff;color:var(--ink);font:inherit}
+input[type=color]{height:44px;padding:4px}input[type=range]{padding:0}textarea{min-height:110px;resize:vertical}textarea.code,pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:#101827;color:#e8eef8;border-radius:12px;padding:14px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1 1 130px}.row .shrink{flex:0 1 auto}
+button,.btn{display:inline-flex;justify-content:center;align-items:center;gap:6px;border:0;border-radius:11px;padding:10px 14px;background:var(--accent);color:#fff;font-weight:750;cursor:pointer;font:inherit;text-decoration:none}
+button.secondary{background:#e8eef7;color:var(--ink);border:1px solid var(--line)}button.danger{background:#fee4e2;color:#7a271a}
+button:hover{filter:brightness(1.06)}:focus-visible{outline:3px solid #f5b301;outline-offset:2px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.toolbar button{flex:0 1 auto}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.kpi{background:#f7f9fd;border:1px solid var(--line);border-radius:12px;padding:12px}.kpi b{display:block;font-size:22px}.kpi span{color:var(--muted);font-size:13px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;background:#e8eef7;font-size:12px;font-weight:750;margin:2px}
+.pill.ok{background:#dcfae6;color:#05603a}.pill.bad{background:#fee4e2;color:#912018}.pill.warn{background:#fef0c7;color:#93370d}
+.bar{height:12px;background:#e8eef7;border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.item{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:#fbfcfe}
+.check{display:flex;gap:10px;align-items:flex-start;margin:10px 0;font-weight:550}.check input{width:auto;margin-top:4px}
+footer{color:var(--muted);padding:22px 0 34px;font-size:14px}
+@media(max-width:640px){header{padding:22px 14px}main .wrap{padding:0 10px}.card{padding:14px}button{min-height:44px}}
+</style></head><body>
+<a class="skip" href="#main">Skip to main content</a>
+<header><div class="wrap"><div class="eyebrow">Web performance</div><h1>Perf Steroid</h1><p>Set a performance budget, see what each bundle module costs, estimate image weight, and sanity-check Core Web Vitals with a clearly-labelled heuristic.</p></div></header>
+<main id="main"><div class="wrap">
+<div class="toolbar" role="group" aria-label="Data actions">
+<button type="button" id="btnSample" class="secondary">Load sample</button>
+<button type="button" id="btnExport" class="secondary">Export JSON</button>
+<label class="btn secondary shrink" style="margin:0">Import JSON<input id="fileImport" type="file" accept="application/json,.json" hidden></label>
+<button type="button" id="btnReset" class="danger">Reset saved data</button>
+<span id="status" role="status" aria-live="polite" class="muted small"></span></div>
+
+<div class="grid">
+<section class="card" aria-labelledby="h-budget"><h2 id="h-budget">Performance budget</h2><p class="muted small">Compressed (gzip/brotli) kilobytes as delivered.</p>
+<div id="budgetFields"></div>
+<label for="budget">Total budget (KB)</label><input id="budget" type="number" min="1" value="500">
+<div class="kpis"><div class="kpi"><b id="kTotal">–</b><span>total KB</span></div><div class="kpi"><b id="kHead">–</b><span>headroom KB</span></div><div class="kpi"><b id="kPct">–</b><span>of budget used</span></div><div class="kpi"><b id="kDl">–</b><span>download @1.6 Mbps</span></div></div>
+<div class="bar" aria-hidden="true"><i id="budgetBar" style="width:0%"></i></div><p id="budgetVerdict" aria-live="polite"></p>
+<div id="budgetBreakdown"></div>
+</section>
+<section class="card" aria-labelledby="h-bundle"><h2 id="h-bundle">Bundle impact</h2><p class="muted small">One module per line: <code>name, KB</code> (uncompressed). Gzip estimated at a typical ratio.</p>
+<label for="modules">Modules</label><textarea id="modules" class="code" rows="8"></textarea>
+<div class="kpis"><div class="kpi"><b id="kBundle">–</b><span>uncompressed KB</span></div><div class="kpi"><b id="kGzip">–</b><span>est. gzip KB</span></div><div class="kpi"><b id="kTop">–</b><span>largest module share</span></div></div>
+<div id="bundleOut"></div>
+</section>
+<section class="card" aria-labelledby="h-img"><h2 id="h-img">Image weight</h2><p class="muted small">Rough delivered size from dimensions, format and quality.</p>
+<div class="row"><div><label for="iw">Width px</label><input id="iw" type="number" value="1600" min="1"></div>
+<div><label for="ih">Height px</label><input id="ih" type="number" value="900" min="1"></div></div>
+<div class="row"><div><label for="iformat">Format</label><select id="iformat"><option value="avif">AVIF</option><option value="webp" selected>WebP</option><option value="jpeg">JPEG</option><option value="png">PNG (photo)</option></select></div>
+<div><label for="iquality">Quality</label><input id="iquality" type="range" min="30" max="95" value="75"></div></div>
+<div class="kpis"><div class="kpi"><b id="kImg">–</b><span>estimated KB</span></div><div class="kpi"><b id="kImgSmall">–</b><span>at 800px wide</span></div><div class="kpi"><b id="kSave">–</b><span>responsive saving</span></div></div>
+<div id="imgCompare"></div>
+</section>
+<section class="card" aria-labelledby="h-cwv"><h2 id="h-cwv">Core Web Vitals estimator</h2><p class="muted small"><strong>Heuristic, not a measurement.</strong> Use it to spot risk early, then measure for real.</p>
+<div class="row"><div><label for="ttfb">Server TTFB ms</label><input id="ttfb" type="number" value="400" min="0"></div>
+<div><label for="heroKb">Hero image KB</label><input id="heroKb" type="number" value="180" min="0"></div></div>
+<div class="row"><div><label for="blockingKb">Render-blocking KB</label><input id="blockingKb" type="number" value="90" min="0"></div>
+<div><label for="jsKb">JS executed KB</label><input id="jsKb" type="number" value="220" min="0"></div></div>
+<label class="check"><input id="dims" type="checkbox" checked> Images/embeds reserve space (width/height or aspect-ratio)</label>
+<label class="check"><input id="fonts" type="checkbox"> Web fonts swap late without fallback sizing</label>
+<div id="cwvOut" aria-live="polite"></div>
+</section></div>
+
+</div></main>
+<footer><div class="wrap">Runs entirely in your browser. Your data stays in local storage on this device; export a JSON backup before clearing browser data. Estimates are planning heuristics, not lab or field measurements — verify with real devices and real user data.</div></footer>
+<script id="logic">
+
+const Logic=(()=>{
+const num=(v,d=0)=>{const n=Number(v);return isFinite(n)?n:d};
+function totalWeight(a){return Object.values(a||{}).reduce((s,v)=>s+Math.max(0,num(v)),0)}
+function budgetStatus(assets,budget){const total=totalWeight(assets),b=Math.max(1,num(budget,1));
+ return{total,budget:b,headroom:b-total,pct:Math.round(100*total/b),over:total>b,downloadSec:Math.round(total*8/1600*10)/10}}
+function breakdown(assets){const total=totalWeight(assets)||1;return Object.entries(assets||{}).map(([name,kb])=>({name,kb:Math.max(0,num(kb)),pct:Math.round(100*Math.max(0,num(kb))/total)})).sort((a,b)=>b.kb-a.kb)}
+function gzipEstimate(kb,ratio=0.32){return Math.round(Math.max(0,num(kb))*ratio)}
+function parseModules(text){return String(text).split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(/[,:]/);return{name:(p[0]||'module').trim(),kb:Math.max(0,num(p[1]))}}).filter(m=>m.kb>0)}
+function bundleAnalysis(modules){const total=modules.reduce((s,m)=>s+m.kb,0)||1;
+ const rows=modules.map(m=>({...m,pct:Math.round(100*m.kb/total),gzip:gzipEstimate(m.kb),savingIfRemoved:gzipEstimate(m.kb)})).sort((a,b)=>b.kb-a.kb);
+ return{total:total===1&&!modules.length?0:total,gzip:gzipEstimate(total===1&&!modules.length?0:total),rows,topShare:rows.length?rows[0].pct:0}}
+const BPP={avif:0.55,webp:0.8,jpeg:1.15,png:6}; // approx bits per pixel at quality 75, photo content
+function imageWeightKb(w,h,format='webp',quality=75){const bpp=(BPP[format]||0.8)*(0.45+num(quality,75)/100);
+ return Math.max(1,Math.round(Math.max(1,num(w,1))*Math.max(1,num(h,1))*bpp/8/1024))}
+function responsiveSaving(w,h,format,quality,targetW=800){const full=imageWeightKb(w,h,format,quality);
+ const scale=Math.min(1,targetW/Math.max(1,num(w,1)));const small=imageWeightKb(w*scale,h*scale,format,quality);
+ return{full,small,savedKb:full-small,savedPct:full?Math.round(100*(full-small)/full):0}}
+function estimateCWV(i){const ttfb=num(i.ttfb),hero=num(i.heroKb),blocking=num(i.blockingKb),js=num(i.jsKb);
+ // Heuristic: TTFB + blocking download/parse + hero download at ~1.6Mbps + render allowance
+ const lcpMs=Math.round(ttfb+blocking*8/1.6+hero*8/1.6+250);
+ const cls=Math.round(((i.dims?0.01:0.18)+(i.fonts?0.06:0.01))*100)/100;
+ const inpMs=Math.round(60+js*0.9+(blocking>150?60:0));
+ const rate=(v,good,poor)=>v<=good?'good':v<=poor?'needs improvement':'poor';
+ return{lcpMs,cls,inpMs,lcpRating:rate(lcpMs,2500,4000),clsRating:rate(cls,0.1,0.25),inpRating:rate(inpMs,200,500),
+  note:'Heuristic estimate for planning only — not a lab or field measurement.'}}
+const SAMPLE={assets:{HTML:18,CSS:42,JavaScript:210,Images:340,Fonts:64,'Third-party':120},budget:500,
+ modules:'react, 140\nlodash, 70\nchart-lib, 180\napp-code, 95\nutils, 25',
+ image:{w:1600,h:900,format:'webp',quality:75},cwv:{ttfb:400,heroKb:180,blockingKb:90,jsKb:220,dims:true,fonts:false}};
+return{totalWeight,budgetStatus,breakdown,gzipEstimate,parseModules,bundleAnalysis,imageWeightKb,responsiveSaving,estimateCWV,SAMPLE,BPP};
+})();
+
+</script>
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function setStatus(m){$('#status').textContent=m}
+function download(name,text,type='text/plain'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
+async function copyText(t){try{await navigator.clipboard.writeText(t);setStatus('Copied to clipboard.')}catch(e){setStatus('Copy failed — select the text and copy manually.')}}
+
+const KEY='perf-steroid-v1';let state=JSON.parse(localStorage.getItem(KEY)||'null')||JSON.parse(JSON.stringify(Logic.SAMPLE));
+const ASSETS=['HTML','CSS','JavaScript','Images','Fonts','Third-party'];
+$('#budgetFields').innerHTML=ASSETS.map(a=>`<label for="asset-${a}">${a} (KB)</label><input id="asset-${a}" type="number" min="0" data-asset="${a}">`).join('');
+function sync(){ASSETS.forEach(a=>$('#asset-'+a).value=state.assets[a]??0);$('#budget').value=state.budget;$('#modules').value=state.modules;
+ $('#iw').value=state.image.w;$('#ih').value=state.image.h;$('#iformat').value=state.image.format;$('#iquality').value=state.image.quality;
+ $('#ttfb').value=state.cwv.ttfb;$('#heroKb').value=state.cwv.heroKb;$('#blockingKb').value=state.cwv.blockingKb;$('#jsKb').value=state.cwv.jsKb;$('#dims').checked=state.cwv.dims;$('#fonts').checked=state.cwv.fonts}
+function pill(r){return `<span class="pill ${r==='good'?'ok':r==='poor'?'bad':'warn'}">${r}</span>`}
+function render(){const b=Logic.budgetStatus(state.assets,state.budget);
+ $('#kTotal').textContent=b.total;$('#kHead').textContent=b.headroom;$('#kPct').textContent=b.pct+'%';$('#kDl').textContent=b.downloadSec+'s';
+ $('#budgetBar').style.width=Math.min(100,b.pct)+'%';
+ $('#budgetVerdict').innerHTML=b.over?`<span class="pill bad">Over budget by ${-b.headroom} KB</span> Cut the largest category first.`:`<span class="pill ok">Inside budget</span> ${b.headroom} KB of headroom.`;
+ $('#budgetBreakdown').innerHTML='<table><tr><th>Category</th><th>KB</th><th>Share</th></tr>'+Logic.breakdown(state.assets).map(r=>`<tr><td>${esc(r.name)}</td><td>${r.kb}</td><td>${r.pct}%</td></tr>`).join('')+'</table>';
+ const ba=Logic.bundleAnalysis(Logic.parseModules(state.modules));
+ $('#kBundle').textContent=ba.total;$('#kGzip').textContent=ba.gzip;$('#kTop').textContent=ba.topShare+'%';
+ $('#bundleOut').innerHTML=ba.rows.length?'<table><tr><th>Module</th><th>KB</th><th>Share</th><th>Gzip saved if removed</th></tr>'+ba.rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.kb}</td><td>${r.pct}%</td><td>${r.savingIfRemoved} KB</td></tr>`).join('')+'</table>':'<p class="muted small">Add modules to rank them.</p>';
+ const im=state.image,rs=Logic.responsiveSaving(im.w,im.h,im.format,im.quality);
+ $('#kImg').textContent=rs.full+' KB';$('#kImgSmall').textContent=rs.small+' KB';$('#kSave').textContent=rs.savedKb+' KB ('+rs.savedPct+'%)';
+ $('#imgCompare').innerHTML='<table><tr><th>Format</th><th>Est. KB</th></tr>'+Object.keys(Logic.BPP).map(f=>`<tr><td>${f.toUpperCase()}</td><td>${Logic.imageWeightKb(im.w,im.h,f,im.quality)}</td></tr>`).join('')+'</table><p class="small muted">Photo-content approximation; flat graphics compress far better, noisy photos worse.</p>';
+ const c=Logic.estimateCWV(state.cwv);
+ $('#cwvOut').innerHTML=`<table><tr><th>Metric</th><th>Estimate</th><th>Rating</th><th>Good threshold</th></tr>
+ <tr><td>LCP</td><td>${(c.lcpMs/1000).toFixed(2)}s</td><td>${pill(c.lcpRating)}</td><td>≤ 2.5s</td></tr>
+ <tr><td>CLS</td><td>${c.cls.toFixed(2)}</td><td>${pill(c.clsRating)}</td><td>≤ 0.10</td></tr>
+ <tr><td>INP</td><td>${c.inpMs}ms</td><td>${pill(c.inpRating)}</td><td>≤ 200ms</td></tr></table><p class="small muted">${c.note}</p>`;
+ localStorage.setItem(KEY,JSON.stringify(state))}
+$$('[data-asset]').forEach(el=>el.addEventListener('input',()=>{state.assets[el.dataset.asset]=Number(el.value)||0;render()}));
+$('#budget').addEventListener('input',e=>{state.budget=Number(e.target.value)||1;render()});
+$('#modules').addEventListener('input',e=>{state.modules=e.target.value;render()});
+[['iw','w'],['ih','h'],['iquality','quality']].forEach(([id,k])=>$('#'+id).addEventListener('input',e=>{state.image[k]=Number(e.target.value)||0;render()}));
+$('#iformat').addEventListener('change',e=>{state.image.format=e.target.value;render()});
+[['ttfb','ttfb'],['heroKb','heroKb'],['blockingKb','blockingKb'],['jsKb','jsKb']].forEach(([id,k])=>$('#'+id).addEventListener('input',e=>{state.cwv[k]=Number(e.target.value)||0;render()}));
+$('#dims').onchange=e=>{state.cwv.dims=e.target.checked;render()};$('#fonts').onchange=e=>{state.cwv.fonts=e.target.checked;render()};
+$('#btnSample').onclick=()=>{state=JSON.parse(JSON.stringify(Logic.SAMPLE));sync();render();setStatus('Sample loaded — deliberately over budget.')};
+$('#btnExport').onclick=()=>download('perf-steroid.json',JSON.stringify(state,null,2),'application/json');
+$('#fileImport').onchange=async e=>{try{state=Object.assign(JSON.parse(JSON.stringify(Logic.SAMPLE)),JSON.parse(await e.target.files[0].text()));sync();render();setStatus('Imported.')}catch(_){setStatus('Import failed: invalid JSON.')}};
+$('#btnReset').onclick=()=>{localStorage.removeItem(KEY);state={assets:{HTML:10,CSS:20,JavaScript:80,Images:120,Fonts:0,'Third-party':0},budget:400,modules:'app, 80',image:{w:1200,h:675,format:'webp',quality:75},cwv:{ttfb:300,heroKb:100,blockingKb:40,jsKb:90,dims:true,fonts:false}};sync();render();setStatus('Reset to a lean baseline.')};
+sync();render();
+
+</script></body></html>
