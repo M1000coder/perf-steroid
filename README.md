@@ -2,7 +2,10 @@
 
 ![Perf Steroid hero](assets/hero.svg)
 
-**Budgets, bundle impact, image weight and honest CWV estimates**
+**See which bundle module and which image are eating your performance budget.**
+
+> Proof: budget calculator, bundle-impact ranking and image-weight estimates by format; Core Web Vitals figures are labelled heuristics, not measurements.
+> **Try it: open `index.html`, enter your bundle sizes, rank the cuts.**
 
 Set a performance budget, see what each bundle module costs, estimate image weight, and sanity-check Core Web Vitals with a clearly-labelled heuristic.
 
